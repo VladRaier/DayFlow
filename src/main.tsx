@@ -862,7 +862,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
                   <article className="news-row" data-news-topic={topic}>
                     <span className={`news-art news-art--${topic % 3}`} aria-hidden="true">
                       {image && (
-                        <img key={image} src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
+                        <img key={image} src={`/api/news-cover?url=${encodeURIComponent(image)}`} alt="" loading="lazy" referrerPolicy="no-referrer"
                           onError={(event) => { event.currentTarget.hidden = true; }} />
                       )}
                     </span>
