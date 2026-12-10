@@ -5,6 +5,7 @@ import { fetchNews, migrateLikes, recommendNews, topicScores, type NewsItem, typ
 import { newsTopics } from "./features/news/news-topics";
 import { birthProfile, calendarDay, shiftDay, zodiacName } from "./features/calendar/calendar";
 import { CalendarPage } from "./features/calendar/calendar-page";
+import { BirthDatePicker, minimumRegistrationAge } from "./components/birth-date-picker";
 import { HabitHistory } from "./features/calendar/habit-history";
 import { loadPlanEntries, PlanEntryDialog, PlanEntryList, trackDialogGlow, type CalendarNote, type PlanActions } from "./features/calendar/plan-entry";
 import { AccentPicker } from "./components/accent-picker";
@@ -33,6 +34,7 @@ type Appearance = {
   cards?: Theme;
   sidebar?: Theme;
   hideGreeting?: boolean;
+  hideGreetingImage?: boolean;
   accent?: string;
   glowColor?: string;
   glowIntensity?: number;
@@ -136,6 +138,8 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
   );
   const [page, setPage] = useState(() => location.hash);
   const activeTransition = useRef<ViewTransition | null>(null);
+  const slideCalendar = (direction: "previous" | "next", update: () => void) =>
+    transitionView(activeTransition, update, direction === "previous" ? "week-transition-previous" : "week-transition-next");
   const savedPage = page === "#saved";
   const calendarPage = page === "#calendar";
   const historyPage = page === "#history";
@@ -183,6 +187,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
   };
   const [confirmAccountDelete, setConfirmAccountDelete] = useState(false);
   const [birthError, setBirthError] = useState(false);
+  const [nameError, setNameError] = useState(false);
   const [hiddenHints, setHiddenHints] = saved("hiddenHints", { interests: false });
   const signedOut = !account?.signedIn;
   const [menu, setMenu] = useState<"closed" | "hover" | "pinned" | "dismissed">("closed");
@@ -196,6 +201,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
     });
   }, [open]);
   const topicPicker = useRef<HTMLDetailsElement>(null);
+  const topicPickerExit = useRef<Animation | null>(null);
   const newsPanel = useRef<HTMLElement>(null);
   const [now, tick] = useState(() => new Date());
   useEffect(() => {
@@ -218,6 +224,11 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
   const [selectedDate, select] = useState<Date | null>(null);
   const date = selectedDate ?? now;
   const profile = account ? birthProfile(account.birthday, now) : null;
+  const greetingTime = now.toLocaleTimeString(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
   const key = date.toLocaleDateString("ru");
   const [calendarNotes, setCalendarNotes] = saved<CalendarNote[]>("planEntries", loadPlanEntries);
   useEffect(() => {
@@ -351,18 +362,67 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
     transitionView(activeTransition, () => setTheme(next));
   }
 
+  function closeTopicPicker(picker: HTMLDetailsElement, delay = 0) {
+    if (!picker.open || topicPickerExit.current) return;
+    const list = picker.querySelector("ul");
+    if (!list || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      picker.open = false;
+      return;
+    }
+    const exit = list.animate(
+      { opacity: [1, 0], translate: ["0 0", "0 -7px"] },
+      { delay, duration: 340, easing: "ease-in-out", fill: "forwards" },
+    );
+    topicPickerExit.current = exit;
+    void exit.finished.then(() => {
+      picker.open = false;
+      exit.cancel();
+      topicPickerExit.current = null;
+    }, () => {});
+  }
+
+  function addTopic(index: number, button: HTMLButtonElement) {
+    const row = button.closest("li");
+    const picker = topicPicker.current;
+    picker?.querySelector("summary")?.focus({ preventScroll: true });
+    const add = () => {
+      setSelectedTopics((previous) => previous.includes(index) ? previous : [...previous, index]);
+      if (picker && !picker.querySelector("li:not([inert])")) closeTopicPicker(picker);
+    };
+    if (!row) {
+      add();
+      return;
+    }
+    row.inert = true;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      add();
+      return;
+    }
+    const collapse = row.animate(
+      { height: [`${row.offsetHeight}px`, "0px"], marginBlockEnd: ["0px", "-3px"], opacity: [1, 0], translate: ["0 0", "12px 0"] },
+      { duration: 330, easing: "ease-in-out", fill: "forwards" },
+    );
+    void collapse.finished.then(add, add);
+  }
+
   function removeTopic(index: number, button: HTMLButtonElement) {
     const remove = () => setSelectedTopics((previous) => previous.filter((topic) => topic !== index));
     const row = button.closest<HTMLElement>(".topic-row-shell");
+    const content = button.closest<HTMLElement>(".topic-row");
     topicPicker.current?.querySelector("summary")?.focus({ preventScroll: true });
-    if (!row || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!row || !content || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       remove();
       return;
     }
     row.inert = true;
+    const rowExitDuration = 320;
+    const rowExit = content.animate(
+      { translate: ["0 0", "-100% 0"], opacity: [1, 0] },
+      { duration: rowExitDuration, easing: "cubic-bezier(0.44, 0, 0.24, 1)", fill: "forwards" },
+    );
     const collapse = row.animate(
-      { gridTemplateRows: ["1fr", "0fr"], opacity: [1, 0] },
-      { duration: 230, easing: "ease-in-out", fill: "forwards" },
+      { gridTemplateRows: ["1fr", "0fr"] },
+      { delay: rowExitDuration, duration: 240, easing: "ease-in-out", fill: "forwards" },
     );
     const articles = newsPanel.current?.querySelectorAll<HTMLElement>(`[data-news-topic="${index}"]`) ?? [];
     const exits = Array.from(articles).flatMap((article) => {
@@ -377,7 +437,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
       );
       return shrink ? [slide.finished, shrink.finished] : [slide.finished];
     });
-    void Promise.allSettled([collapse.finished, ...exits]).then(remove);
+    void Promise.allSettled([rowExit.finished, collapse.finished, ...exits]).then(remove);
   }
 
   function deleteHabit(index: number) {
@@ -419,8 +479,10 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
       <main id="dayflow-content" className={`${activeTheme} signed-out`} {...palette}>
         <PageGlows />
         <section className="account-screen">
-          <h1>DayFlow</h1>
-          {languageButton}
+          <div className="account-screen-heading">
+            <h1>DayFlow</h1>
+            {languageButton}
+          </div>
           {account ? (
             <>
               <p>{t("signInPrompt")}</p>
@@ -429,19 +491,25 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
               </button>
             </>
           ) : (
-            <form className="account-registration" onSubmit={(event) => {
+            <form className="account-registration" noValidate onSubmit={(event) => {
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
               const name = String(fields.get("name") ?? "").trim();
               const birthday = String(fields.get("birthday") ?? "");
-              if (!name) return;
-              if (!birthProfile(birthday, new Date())) {
+              if (!name || /\p{Decimal_Number}/u.test(name)) {
+                setNameError(true);
+                event.currentTarget.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
+                return;
+              }
+              const profile = birthProfile(birthday, new Date());
+              if (!profile || profile.age < minimumRegistrationAge) {
                 setBirthError(true);
                 return;
               }
               history.replaceState(null, "", location.pathname + location.search);
               setPage("");
               setBirthError(false);
+              setNameError(false);
               setTheme("Aurora");
               setAppearance({});
               setAccount({ name, birthday, signedIn: true });
@@ -450,17 +518,23 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
               <p>{t("localProfile")}</p>
               <label>
                 {t("name")}
-                <input name="name" autoComplete="given-name" maxLength={50} pattern={".*\\S.*"} required />
+                <input name="name" autoComplete="given-name" maxLength={50} required
+                  aria-invalid={nameError || undefined}
+                  aria-describedby={nameError ? "registration-name-error" : undefined}
+                  onInput={(event) => {
+                    const input = event.currentTarget;
+                    const clean = input.value.replace(/\p{Decimal_Number}/gu, "");
+                    if (clean !== input.value) {
+                      const cursor = input.value.slice(0, input.selectionStart ?? input.value.length)
+                        .replace(/\p{Decimal_Number}/gu, "").length;
+                      input.value = clean;
+                      input.setSelectionRange(cursor, cursor);
+                    }
+                    if (clean.trim()) setNameError(false);
+                  }} />
               </label>
-              <label>
-                {t("birthDate")}
-                <input type="date" name="birthday" autoComplete="bday" required
-                  max={String(calendarDay(now)).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3")}
-                  aria-invalid={birthError || undefined}
-                  aria-describedby={birthError ? "birth-error" : undefined}
-                  onInvalid={() => setBirthError(true)}
-                  onInput={() => setBirthError(false)} />
-              </label>
+              {nameError && <p className="registration-error" role="alert" id="registration-name-error">{t("invalidName")}</p>}
+              <BirthDatePicker today={now} invalid={birthError} onChange={() => setBirthError(false)} />
               {birthError && <p role="alert" id="birth-error">{t("invalidBirthDate")}</p>}
               <button className="add">{t("createAccount")}</button>
             </form>
@@ -480,7 +554,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
         if (menu === "hover" && !activeTransition.current && !event.target.closest("aside")) {
           setMenu("closed");
         }
-        const card = event.target.closest("section");
+        const card = event.target.closest<HTMLElement>("section, .greeting-clip > header");
         if (!card) return;
         const bounds = card.getBoundingClientRect();
         card.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
@@ -560,13 +634,15 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
                   setAppearance((previous) => ({ ...previous, glowIntensity: intensity }));
                 }} />
               </label>
-              <label className="greeting-toggle">
-                <span>{t("hideGreeting")}</span>
-                <input type="checkbox" checked={!!appearance.hideGreeting} onChange={(event) => {
-                  const hideGreeting = event.currentTarget.checked;
-                  setAppearance((previous) => ({ ...previous, hideGreeting }));
-                }} />
-              </label>
+              {(["hideGreeting", "hideGreetingImage"] as const).map((setting) => (
+                <label key={setting} className="greeting-toggle">
+                  <span>{t(setting)}</span>
+                  <input type="checkbox" checked={!!appearance[setting]} onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setAppearance((previous) => ({ ...previous, [setting]: checked }));
+                  }} />
+                </label>
+              ))}
               {(["background", "cards", "sidebar"] as const).map((part) => {
                 const label = t(part);
                 return (
@@ -578,18 +654,10 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
                     <ul>
                       {[undefined, ...themes].map((option) => (
                         <li key={option ?? "default"}>
-                          <button type="button" aria-pressed={appearance[part] === option} onClick={(event) => {
+                          <button type="button" aria-pressed={appearance[part] === option} onClick={() => {
                             const update = () => setAppearance((previous) => ({ ...previous, [part]: option }));
-                            if (part === "sidebar") {
-                              if (appearance.sidebar !== option) transitionView(activeTransition, update, "sidebar-theme-transition");
-                              return;
-                            }
-                            const picker = event.currentTarget.closest("details");
-                            if (picker) {
-                              picker.open = false;
-                              picker.querySelector("summary")?.focus({ preventScroll: true });
-                            }
-                            update();
+                            if (appearance[part] === option) return;
+                            transitionView(activeTransition, update, part === "sidebar" ? "sidebar-theme-transition" : undefined);
                           }}>
                             {option ?? t("fromTheme")}
                           </button>
@@ -637,22 +705,20 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
       {homePage && <>
       <div className="greeting-slot" data-hidden={!!appearance.hideGreeting} aria-hidden={!!appearance.hideGreeting}>
         <div className="greeting-clip">
-          <header data-period={period}>
-            <div className="sky-details" aria-hidden="true"></div>
-            <h1>{title}{account ? `, ${account.name}` : ""}!</h1>
-            {now.toLocaleDateString(locale, {
-              weekday: "long",
-              day: "numeric",
-              month: "long",
-            })}
-            {" · "}
-            <time>
-              {now.toLocaleTimeString(locale, {
-                hour: "2-digit",
-                minute: "2-digit",
-                hourCycle: "h23",
+          <header data-period={period} data-show-clock={!!appearance.hideGreetingImage}>
+            <div className="sky-details" data-hidden={!!appearance.hideGreetingImage} aria-hidden="true"></div>
+            <div className="greeting-copy">
+              <h1>{title}{account ? `, ${account.name}` : ""}!</h1>
+              {now.toLocaleDateString(locale, {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
               })}
-            </time>
+              <span className="greeting-time-small" aria-hidden={!!appearance.hideGreetingImage}>
+                {" · "}<time>{greetingTime}</time>
+              </span>
+            </div>
+            {appearance.hideGreetingImage && <time className="greeting-time">{greetingTime}</time>}
           </header>
         </div>
       </div>
@@ -738,13 +804,26 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
         <details
           ref={topicPicker}
           className="topic-picker"
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse") closeTopicPicker(event.currentTarget, 120);
+          }}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "mouse") return;
+            topicPickerExit.current?.cancel();
+            topicPickerExit.current = null;
+          }}
+          onToggle={(event) => {
+            if (event.currentTarget.open) return;
+            topicPickerExit.current?.cancel();
+            topicPickerExit.current = null;
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !event.currentTarget.open) return;
-            event.currentTarget.open = false;
             event.currentTarget.querySelector("summary")?.focus();
+            closeTopicPicker(event.currentTarget);
           }}
           onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            if (!event.currentTarget.contains(event.relatedTarget)) closeTopicPicker(event.currentTarget);
           }}
         >
           <summary aria-disabled={!availableTopics.length} onClick={(event) => {
@@ -763,14 +842,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
           }}>
             {availableTopics.map(({ label, index }) => (
               <li key={index}>
-                <button type="button" onClick={(event) => {
-                  const picker = event.currentTarget.closest("details");
-                  if (picker) {
-                    picker.open = false;
-                    picker.querySelector("summary")?.focus();
-                  }
-                  setSelectedTopics((previous) => previous.includes(index) ? previous : [...previous, index]);
-                }}>
+                <button type="button" onClick={(event) => addTopic(index, event.currentTarget)}>
                   {label}
                   <span className="topic-picker-icon" aria-hidden="true"></span>
                 </button>
@@ -847,10 +919,14 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
               ? t("newsChecked", { time: lastRefresh.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) })
               : t("newsFailed")}
         </small>
-        {!refreshing && unavailable.length > 0 && (
-          <p className="news-source-status" role="status">
-            {t("unavailableTopics", { topics: unavailable.map((topic) => topics[topic]).join(", ") })}
-          </p>
+        {unavailable.length > 0 && (
+          <div className="news-row-shell">
+            <div className="motion-clip">
+              <p className="news-source-status" role="status">
+                {t("unavailableTopics", { topics: unavailable.map((topic) => topics[topic]).join(", ") })}
+              </p>
+            </div>
+          </div>
         )}
         {recommendNews(news.filter(({ topic }) => selectedTopics.includes(topic)), interestScores, dislikes)
           .map(({ id, topic, title: originalTitle, url, published, image }) => {
@@ -940,7 +1016,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
       </div>
       </>}
       {calendarPage && <CalendarPage date={date} today={now} notes={calendarNotes}
-        onSelect={chooseDay} actions={planActions} />}
+        onSelect={chooseDay} actions={planActions} onMonthTransition={slideCalendar} />}
       {historyPage && <HabitHistory
         habitsOn={(date) => {
           const dateKey = date.toLocaleDateString("ru");
@@ -949,8 +1025,7 @@ function App({ switchLanguage }: { switchLanguage: () => void }) {
           }));
         }}
         entries={calendarNotes} selected={activeDay} today={now} onSelect={chooseDay}
-        onWeekTransition={(direction, update) =>
-          transitionView(activeTransition, update, direction === "previous" ? "week-transition-previous" : "week-transition-next")}
+        onWeekTransition={slideCalendar}
       />}
       {savedPage && <section className="saved-news">
         <a className="app-brand" href="#" aria-label={t("home")}>DayFlow</a>

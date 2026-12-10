@@ -3,12 +3,13 @@ import { useLanguage } from "../../i18n";
 import { calendarDay, monthGrid, shiftDay } from "./calendar";
 import { calendarNoteColor, PlanEntryList, type CalendarNote, type PlanActions } from "./plan-entry";
 
-export function CalendarPage({ date, today, notes, actions, onSelect }: {
+export function CalendarPage({ date, today, notes, actions, onSelect, onMonthTransition }: {
   date: Date;
   today: Date;
   notes: CalendarNote[];
   onSelect: (date: Date) => void;
   actions: PlanActions;
+  onMonthTransition: (direction: "previous" | "next", update: () => void) => void;
 }) {
   const { locale, weekdays, t } = useLanguage();
   const [offset, setOffset] = useState(0);
@@ -62,8 +63,13 @@ export function CalendarPage({ date, today, notes, actions, onSelect }: {
 
   function choose(day: Date) {
     const select = () => {
-      onSelect(day);
-      setOffset(0);
+      const update = () => {
+        onSelect(day);
+        setOffset(0);
+      };
+      const target = new Date(day.getFullYear(), day.getMonth(), 1);
+      if (+target === +month) update();
+      else onMonthTransition(target < month ? "previous" : "next", update);
     };
     const content = dayContent.current;
     if (!content || calendarDay(day) === active || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -93,13 +99,13 @@ export function CalendarPage({ date, today, notes, actions, onSelect }: {
       </div>
       <div className="month-controls">
         <button type="button" className="week-arrow week-arrow--previous" aria-label={t("previousMonth")}
-          onClick={() => setOffset((value) => value - 1)} />
+          onClick={() => onMonthTransition("previous", () => setOffset((value) => value - 1))} />
         <strong aria-live="polite">{month.toLocaleDateString(locale, { month: "long", year: "numeric" })}</strong>
         <button type="button" className="week-arrow" aria-label={t("nextMonth")}
-          onClick={() => setOffset((value) => value + 1)} />
+          onClick={() => onMonthTransition("next", () => setOffset((value) => value + 1))} />
         <button type="button" onClick={() => choose(today)}>{t("today")}</button>
       </div>
-      <div className="calendar-table">
+      <div className="calendar-table calendar-month-content">
         {weekdays.map((day) => <small key={day}>{day}</small>)}
         {monthGrid(month).map((day) => {
           const value = calendarDay(day);

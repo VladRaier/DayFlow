@@ -60,7 +60,7 @@ export async function fetchNews(selectedTopics: number[], signal: AbortSignal): 
     const { hub, demo } = newsTopics[topic];
     const fallback = [{ id: `demo:${topic}`, topic, title: demo.ru }];
     try {
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
       const response = await fetch(`/api/news/${hub}`, { signal: requestSignal, cache: "no-cache" });
       if (!response.ok) return fallback;
       const feed = new DOMParser().parseFromString(await response.text(), "application/xml");

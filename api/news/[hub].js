@@ -24,7 +24,7 @@ export default async function handler(req, res) {
       `https://habr.com/ru/rss/hubs/${encodeURIComponent(hub)}/articles/all/?fl=ru`,
       {
         headers: { Accept: "application/rss+xml, application/xml, text/xml" },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(12000),
         redirect: "error",
       },
     );
